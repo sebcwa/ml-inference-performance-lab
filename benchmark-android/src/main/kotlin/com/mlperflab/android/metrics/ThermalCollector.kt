@@ -10,22 +10,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 /**
- * Monitors Android thermal status during a benchmark run.
+ * Polls Android thermal status during a benchmark run.
  *
- * Uses [PowerManager.getCurrentThermalStatus] (API 29+). On older devices,
- * UNKNOWN is reported for all observations.
+ * Uses PowerManager.getCurrentThermalStatus() (API 29+); reports UNKNOWN on
+ * older devices. Raw temperatures (°C) are not available via public APIs.
  *
- * Raw temperature values (°C) are NOT reported. The public Android API does
- * not expose reliable per-sensor temperatures without privileged access.
- * [ThermalStatus] classifications are the canonical public thermal signal.
- *
- * Usage:
- * ```kotlin
- * val collector = ThermalCollector(context)
- * val job = launch { collector.startMonitoring(startMs, events) }
- * // ... run benchmark ...
- * job.cancel()
- * ```
+ * Run as a coroutine job alongside the benchmark and cancel it when done.
+ * Only status *changes* are appended to the event list to keep it compact.
  */
 class ThermalCollector(private val context: Context) {
 
@@ -33,12 +24,11 @@ class ThermalCollector(private val context: Context) {
         context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
     /**
-     * Continuously poll thermal status until the coroutine is cancelled.
+     * Appends a [ThermalEvent] to [events] whenever thermal status changes.
+     * Runs until the coroutine is cancelled.
      *
-     * @param benchmarkStartMs  System.currentTimeMillis() when the benchmark began.
-     * @param events            Mutable list to append events to.
-     * @param pollIntervalMs    How often to poll (default: 2 seconds).
-     * @param iterationProvider Optional: returns the current iteration index for correlation.
+     * @param benchmarkStartMs System.currentTimeMillis() at benchmark start
+     * @param iterationProvider optional; correlates events to iteration index
      */
     suspend fun startMonitoring(
         benchmarkStartMs: Long,

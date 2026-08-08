@@ -198,29 +198,45 @@ class StatisticsEngineTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `throughput of 1000 iterations in 1 second is 1000 ips`() {
-        val result = StatisticsEngine.computeThroughput(1000, 1000L)
+    fun `1000 iterations each taking 1ms yields 1000 ips`() {
+        // 1000 samples × 1ms each = 1000ms total → 1000 IPS
+        val samples = List(1000) { 1.0 }
+        val result = StatisticsEngine.computeThroughput(samples)
         assertThat(result.inferencesPerSecond).isWithin(1e-6).of(1000.0)
     }
 
     @Test
-    fun `throughput of 100 iterations in 500ms is 200 ips`() {
-        val result = StatisticsEngine.computeThroughput(100, 500L)
+    fun `100 iterations each taking 5ms yields 200 ips`() {
+        // 100 samples × 5ms each = 500ms total → 200 IPS
+        val samples = List(100) { 5.0 }
+        val result = StatisticsEngine.computeThroughput(samples)
         assertThat(result.inferencesPerSecond).isWithin(1e-6).of(200.0)
     }
 
     @Test
-    fun `computeThroughput throws on zero iterations`() {
+    fun `throughput measuredIterations matches sample count`() {
+        val samples = List(42) { 10.0 }
+        assertThat(StatisticsEngine.computeThroughput(samples).measuredIterations).isEqualTo(42)
+    }
+
+    @Test
+    fun `throughput totalInferenceDurationMs is sum of samples`() {
+        val samples = List(10) { 5.0 }  // 10 × 5ms = 50ms
+        assertThat(StatisticsEngine.computeThroughput(samples).totalInferenceDurationMs).isEqualTo(50L)
+    }
+
+    @Test
+    fun `computeThroughput throws on empty sample list`() {
         assertThrows<IllegalArgumentException> {
-            StatisticsEngine.computeThroughput(0, 1000L)
+            StatisticsEngine.computeThroughput(emptyList())
         }
     }
 
     @Test
-    fun `computeThroughput with zero duration returns zero ips`() {
-        // Zero wall-clock is valid (test environments); IPS is reported as 0
-        val result = StatisticsEngine.computeThroughput(100, 0L)
-        assertThat(result.inferencesPerSecond).isEqualTo(0.0)
+    fun `wallClockDurationMs is stored as provided`() {
+        val samples = List(10) { 5.0 }
+        val result = StatisticsEngine.computeThroughput(samples, wallClockDurationMs = 99L)
+        assertThat(result.wallClockDurationMs).isEqualTo(99L)
     }
 
     // -----------------------------------------------------------------------

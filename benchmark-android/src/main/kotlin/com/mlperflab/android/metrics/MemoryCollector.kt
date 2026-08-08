@@ -4,23 +4,16 @@ import android.os.Debug
 import com.mlperflab.core.model.MemoryMetrics
 
 /**
- * Collects process memory metrics using public Android/JVM APIs.
+ * Process memory snapshot using public Android/JVM APIs.
  *
- * Metrics are soft measurements derived from the JVM runtime and Android
- * Debug class — they reflect the process-level view, not hardware-level
- * memory bus or dedicated SRAM usage.
+ * These are process-level measurements. GPU/NPU memory is not accessible
+ * via public APIs and is not reported.
  *
- * Android does not provide reliable public APIs for GPU/NPU memory usage.
- * Those metrics are omitted rather than estimated.
+ * Do not call from inside inference timing loops; /proc reads add latency.
  */
 object MemoryCollector {
 
-    /**
-     * Collect a snapshot of current process memory.
-     *
-     * Safe to call from any thread. Should NOT be called inside inference
-     * timing loops as it can add measurable overhead.
-     */
+    /** Returns a snapshot of current process memory. */
     fun collect(): MemoryMetrics {
         val runtime = Runtime.getRuntime()
         val javaHeapUsed = runtime.totalMemory() - runtime.freeMemory()
@@ -36,10 +29,7 @@ object MemoryCollector {
         )
     }
 
-    /**
-     * Read Proportional Set Size from /proc/self/smaps_rollup.
-     * Available on Android 4.4+ with sufficient permissions; null otherwise.
-     */
+    /** /proc/self/smaps_rollup Pss field in kB; null if the file is unreadable. */
     private fun readPssFromProc(): Long? = try {
         val smapsRollup = java.io.File("/proc/self/smaps_rollup")
         if (smapsRollup.exists()) {
@@ -53,9 +43,7 @@ object MemoryCollector {
         null
     }
 
-    /**
-     * Read peak resident set size from /proc/self/status (VmPeak in kB).
-     */
+    /** /proc/self/status VmPeak field in kB; null if the file is unreadable. */
     private fun readPeakRssFromProc(): Long? = try {
         val statusFile = java.io.File("/proc/self/status")
         if (statusFile.exists()) {

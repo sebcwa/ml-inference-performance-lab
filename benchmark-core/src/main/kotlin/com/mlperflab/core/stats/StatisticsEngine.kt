@@ -6,61 +6,62 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * Stateless statistics engine.
+ * Stateless statistics engine for benchmark result computation.
  *
- * Percentile method: "nearest rank" (ceil-based ordinal rank).
+ * **Percentile method — nearest rank (ceiling-based ordinal):**
  *
- * Given N sorted samples, the value at percentile P is:
- *   index = ceil(P / 100.0 * N) - 1   (0-based)
+ * Given N sorted samples and percentile P in [0, 100]:
+ * ```
+ *   index = ceil(P / 100.0 * N) - 1   (0-based, clamped to [0, N-1])
+ * ```
+ * This always returns an observed sample value, never an interpolated one.
+ * It is not equivalent to NumPy default (method='linear', which interpolates)
+ * or method='lower' (which uses floor-based rank). The definition is
+ * self-contained and verified by StatisticsEngineTest.
  *
- * This is the method used by numpy.percentile with interpolation='lower'
- * and is consistent with common performance-engineering tooling.
- *
- * All input latency values are expected in milliseconds.
+ * **Throughput:**
+ * IPS is computed from the sum of backend-reported per-inference durations,
+ * which measure inference kernel time via System.nanoTime(). This excludes
+ * inter-iteration overhead. See computeThroughput.
  */
 object StatisticsEngine {
 
     /**
-     * Compute a single percentile from an unsorted sample list.
+     * Returns the percentile value from an unsorted sample list.
      *
-     * @param samples  Raw latency samples in any order (must be non-empty).
-     * @param percentile  Value in [0.0, 100.0].
+     * @param samples non-empty; values in milliseconds
+     * @param percentile in [0.0, 100.0]
      */
     fun percentile(samples: List<Double>, percentile: Double): Double {
-        require(samples.isNotEmpty()) { "Cannot compute percentile of empty sample list." }
+        require(samples.isNotEmpty()) { "Sample list is empty." }
         require(percentile in 0.0..100.0) { "Percentile must be in [0, 100], got $percentile." }
-
-        val sorted = samples.sorted()
-        return percentileFromSorted(sorted, percentile)
+        return percentileFromSorted(samples.sorted(), percentile)
     }
 
     /**
-     * Compute a percentile from an already-sorted list.
+     * Returns the percentile from an already-sorted list.
      * Avoids re-sorting when computing multiple percentiles from the same data.
      */
     fun percentileFromSorted(sorted: List<Double>, percentile: Double): Double {
-        require(sorted.isNotEmpty()) { "Cannot compute percentile of empty sample list." }
+        require(sorted.isNotEmpty()) { "Sample list is empty." }
         if (sorted.size == 1) return sorted[0]
-
-        val rank = (percentile / 100.0 * sorted.size).let { rawRank ->
-            // Nearest-rank: use ceiling, then clamp to valid indices.
-            val idx = Math.ceil(rawRank).toInt() - 1
-            idx.coerceIn(0, sorted.size - 1)
-        }
-        return sorted[rank]
+        // Nearest-rank: ceiling of fractional rank, mapped to 0-based index.
+        val idx = (Math.ceil(percentile / 100.0 * sorted.size).toInt() - 1)
+            .coerceIn(0, sorted.size - 1)
+        return sorted[idx]
     }
 
-    /** Arithmetic mean. Returns 0.0 for empty lists. */
+    /** Arithmetic mean. Returns 0.0 for an empty list. */
     fun mean(samples: List<Double>): Double {
         if (samples.isEmpty()) return 0.0
         return samples.sum() / samples.size
     }
 
     /**
-     * Population standard deviation.
-     * Uses the population formula (divide by N) rather than sample (N-1) because
-     * we consider the measured iterations to be the complete population of interest,
-     * not a sample from a larger distribution.
+     * Population standard deviation (divides by N, not N-1).
+     *
+     * The measured iterations are the complete population of interest, not
+     * a sample drawn from a larger distribution, so N is the correct divisor.
      */
     fun standardDeviation(samples: List<Double>): Double {
         if (samples.size < 2) return 0.0
@@ -69,13 +70,9 @@ object StatisticsEngine {
         return sqrt(variance)
     }
 
-    /**
-     * Compute the full [LatencyStats] for a list of raw latency measurements.
-     *
-     * @param samples  Individual inference durations in milliseconds.
-     */
+    /** Computes full LatencyStats from raw per-inference durations in milliseconds. */
     fun computeLatencyStats(samples: List<Double>): LatencyStats {
-        require(samples.isNotEmpty()) { "Cannot compute stats for empty sample list." }
+        require(samples.isNotEmpty()) { "Sample list is empty." }
 
         val sorted = samples.sorted()
         val p50 = percentileFromSorted(sorted, 50.0)
@@ -105,29 +102,30 @@ object StatisticsEngine {
     }
 
     /**
-     * Calculate throughput from iteration count and total elapsed duration.
+     * Computes ThroughputMetrics from per-inference durations.
      *
-     * @param measuredIterations       Number of completed inference iterations.
-     * @param totalMeasuredDurationMs  Wall-clock time covering those iterations (>= 0).
-     *                                 If 0 (e.g. in test environments), throughput is
-     *                                 reported as 0 rather than infinite.
+     * IPS = iterations / sum(durations in seconds).
+     *
+     * The denominator is the sum of System.nanoTime()-derived per-inference
+     * measurements, not wall-clock elapsed. This isolates inference kernel
+     * throughput from inter-iteration overhead (callbacks, metric polling, etc.).
+     * Wall-clock elapsed is passed separately and stored for context.
+     *
+     * @param samples per-inference durations in milliseconds (non-empty)
+     * @param wallClockDurationMs wall-clock elapsed; may be 0 in unit tests
      */
     fun computeThroughput(
-        measuredIterations: Int,
-        totalMeasuredDurationMs: Long,
+        samples: List<Double>,
+        wallClockDurationMs: Long = 0L,
     ): ThroughputMetrics {
-        require(measuredIterations > 0) { "measuredIterations must be > 0." }
-        require(totalMeasuredDurationMs >= 0) { "totalMeasuredDurationMs must be >= 0." }
-
-        val ips = if (totalMeasuredDurationMs == 0L) {
-            0.0  // Cannot compute IPS without elapsed time; caller should use latency sum
-        } else {
-            measuredIterations.toDouble() / (totalMeasuredDurationMs / 1000.0)
-        }
+        require(samples.isNotEmpty()) { "Sample list is empty." }
+        val totalInferenceMs = samples.sum()
+        val ips = if (totalInferenceMs > 0.0) samples.size / (totalInferenceMs / 1000.0) else 0.0
         return ThroughputMetrics(
             inferencesPerSecond = ips,
-            measuredIterations = measuredIterations,
-            totalMeasuredDurationMs = totalMeasuredDurationMs,
+            measuredIterations = samples.size,
+            totalInferenceDurationMs = totalInferenceMs.toLong(),
+            wallClockDurationMs = wallClockDurationMs,
         )
     }
 }

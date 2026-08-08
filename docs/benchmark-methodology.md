@@ -1,10 +1,8 @@
 # Benchmark Methodology
 
-## Overview
-
-ML Inference Performance Lab uses a controlled, reproducible benchmarking methodology
-designed to produce results that are meaningful for production decision-making — not
-just headline numbers.
+This document describes how benchmarks are structured, what is measured, what is
+excluded, and the known limitations of each measurement. The goal is to make every
+number in a benchmark result traceable to a specific implementation decision.
 
 ---
 
@@ -73,18 +71,21 @@ wall-clock adjustments. It is the correct choice for performance measurement on 
 
 ## Percentile Calculation
 
-### Method: Nearest Rank
+### Method: Nearest rank (ceiling-based ordinal)
 
-We use the "nearest rank" method (ceiling-based ordinal rank):
+Given N sorted samples and percentile P in [0, 100]:
 
 ```
-index = ceil(P / 100.0 * N) - 1  (0-based)
+index = ceil(P / 100.0 * N) - 1   (0-based, clamped to [0, N-1])
 ```
 
-This is consistent with the default behavior of `numpy.percentile` with
-`method='lower'` and is commonly used in performance engineering tooling.
+This always returns an observed value from the sample set — never an interpolated
+one. It is **not** equivalent to NumPy's default (`method='linear'`, which
+interpolates between adjacent values), nor to `method='lower'` (which uses a
+floor-based rank). The definition is self-contained and verified by
+`StatisticsEngineTest`.
 
-### Why we report P99 not just mean
+### Why we report P99 alongside mean
 
 Tail latency is a first-class signal for production workloads:
 
@@ -98,14 +99,21 @@ Tail latency is a first-class signal for production workloads:
 
 ## Throughput
 
-Throughput (inferences per second) is computed from the number of completed iterations
-divided by wall-clock elapsed time during the measured window:
+Inferences per second (IPS) is computed from the sum of backend-measured
+per-inference durations:
 
 ```
-IPS = measuredIterations / (totalMeasuredDurationMs / 1000.0)
+IPS = iterations / (sum(latency_ms) / 1000.0)
 ```
 
-This reflects sustainable real-world capacity, not peak burst throughput.
+The denominator uses `System.nanoTime()`-derived per-inference measurements,
+not wall-clock elapsed. This isolates inference kernel throughput from
+inter-iteration overhead (progress callbacks, list operations, metric polling).
+Wall-clock elapsed is recorded separately in the result for context.
+
+This is a measure of **inference kernel throughput**, not end-to-end pipeline
+capacity. Subtract throughput from pipeline capacity to estimate non-inference
+overhead if needed.
 
 ---
 
@@ -188,12 +196,15 @@ For reproducible results:
 
 ## Tracing Overhead
 
-Perfetto/ATrace instrumentation adds overhead:
+Per-iteration ATrace sections (`Trace.beginSection` / `endSection`) are disabled
+by default to avoid adding latency to every measured inference. They are available
+via `PerfettoTracer.recordPerIterationSlices = true` for diagnostic sessions only.
 
-- `Trace.beginSection()` / `endSection()` adds approximately 1–5μs per call.
-- Per-iteration trace slices are disabled by default.
-- Benchmarks run without tracing for latency measurements; tracing is enabled for
-  separate diagnostic/profiling sessions.
+The overhead of the section-level markers (model load, warmup, benchmark run) is
+outside inference timing loops and does not affect latency statistics.
+
+Actual per-call overhead of `Trace.beginSection()` on a given device has not been
+measured as part of this project. Do not assume a specific value.
 
 ---
 

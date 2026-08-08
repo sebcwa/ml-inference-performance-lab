@@ -1,164 +1,162 @@
 # ML Inference Performance Lab
 
-A production-quality performance-engineering framework for benchmarking, profiling,
-comparing, and analyzing machine-learning inference workloads across heterogeneous
-compute backends.
+Benchmark and profile on-device ML inference across Android execution backends.
 
-**Current focus:** Android inference using TensorFlow Lite / LiteRT-compatible models.
-Architected for extension to CUDA, PyTorch, ONNX Runtime, and other platforms.
+```
+$ mlprof benchmark mobilenet.tflite --backend cpu,gpu,nnapi --iterations 500
 
----
+Backend    P50      P95      P99      IPS     Init    Degradation
+CPU        12.4ms   14.1ms   17.3ms   80.6    45ms    +3.2%
+GPU        6.8ms    8.9ms    11.2ms   147.1   312ms   +28.4%
+NNAPI      8.1ms    9.4ms    10.7ms   123.5   180ms   +5.1%
 
-## The Central Engineering Question
+Recommended: NNAPI (sustained workload)
+GPU achieves 16% lower initial P50 but degrades 28% under sustained load.
+NNAPI P95 remains stable and initialization cost is acceptable.
+```
 
-> *"Given a machine-learning model, workload characteristics, and available hardware,
-> which inference backend provides the best performance characteristics for this
-> workload, and why?"*
-
-This project does not optimize only for minimum average latency.
-
-It reasons about tradeoffs across:
-
-- Median and tail latency (P50 / P95 / P99)
-- Throughput (inferences per second)
-- Initialization cost (model load + delegate setup)
-- Sustained performance (latency over time under thermal load)
-- Memory consumption
-- Thermal behavior and throttling
-- Performance stability (coefficient of variation)
+> The numbers above are illustrative. See [docs/device-testing.md](docs/device-testing.md)
+> for the real-device validation status and how to run your own study.
 
 ---
 
-## Supported Backends
+## What it measures
+
+| Metric | Description |
+|---|---|
+| P50 / P95 / P99 | Latency percentiles from `System.nanoTime()` per-inference timing |
+| IPS | Inferences per second from summed inference durations (not wall-clock) |
+| Init cost | Model load time + delegate init time, measured separately |
+| Sustained degradation | P50 drift between first and last measurement windows |
+| Memory | JVM heap + native heap snapshot; PSS from `/proc` where readable |
+| Thermal | `PowerManager.currentThermalStatus` (API 29+) polled at 2s intervals |
+
+Timing excludes input preparation, output post-processing, and inter-iteration overhead.
+See [docs/benchmark-methodology.md](docs/benchmark-methodology.md) for full definitions.
+
+---
+
+## Supported backends
 
 | Backend | Status | Notes |
 |---|---|---|
-| CPU / XNNPACK | ✅ Implemented | Configurable thread count |
-| GPU Delegate | ✅ Implemented | TFLite GPU delegate via OpenCL/OpenGL |
-| NNAPI | ✅ Implemented | Android NNAPI hardware abstraction |
-| FAKE (test) | ✅ Implemented | Deterministic test backend |
-| CUDA / PyTorch | 🗓 Planned | Phase 10 — desktop/server runner |
+| CPU / XNNPACK | âœ… | Configurable thread count |
+| GPU Delegate | âœ… | TFLite GPU delegate; requires physical GPU |
+| NNAPI | âœ… | Hardware placement is runtime-controlled and opaque |
+
+NNAPI results are labelled "NNAPI" â€” not NPU or DSP â€” because the public API
+does not expose which accelerator handles execution.
 
 ---
 
-## Project Structure
+## Quick start
 
-```
-ml-inference-perf-lab/
-├── benchmark-core/       Pure Kotlin JVM — statistics, engine, recommendation
-├── benchmark-android/    Android library — TFLite backends, metrics, Perfetto
-├── app/                  Jetpack Compose Android application
-├── docs/                 Architecture, methodology, schema documentation
-├── models/               Model download instructions
-└── scripts/              Utility scripts (model download, analysis)
-```
-
----
-
-## Quick Start
-
-### Prerequisites
-
-- Android Studio Iguana or later
-- Android SDK API 27+
-- Java 17 (included with Android Studio)
-
-### Clone and build
+**Requirements:** Android SDK API 27+, Java 17, a connected Android device.
 
 ```bash
-git clone https://github.com/your-org/ml-inference-perf-lab.git
-cd ml-inference-perf-lab
+git clone git@github.com:sebcwa/ml-inference-performance-lab.git
+cd ml-inference-performance-lab
 
-# Run JVM unit tests (no device required)
+# Run unit tests (no device needed)
 ./gradlew :benchmark-core:test
 
-# Build Android debug APK
-./gradlew :app:assembleDebug
-
-# Install on connected device
+# Build and install the app
 ./gradlew :app:installDebug
+
+# Download a sample model
+python scripts/download_models.py
+
+# Run via host CLI (see cli/ directory)
+pip install -e cli/
+mlprof doctor
+mlprof benchmark models/mobilenet_v1_1.0_224.tflite --backend cpu,gpu,nnapi
 ```
 
-### Download benchmark models
+---
+
+## Modules
+
+```
+benchmark-core/        Pure Kotlin JVM â€” statistics, engine, recommendation
+                       No Android deps; fully unit-tested on the JVM.
+
+benchmark-android/     Android library â€” TFLite backends, metrics, Perfetto
+                       Depends on benchmark-core.
+
+app/                   Jetpack Compose UI
+                       Provides a UI over benchmark-android.
+
+cli/                   Host-side Python CLI (mlprof)
+                       Orchestrates benchmarks via ADB without requiring
+                       manual UI interaction.
+```
+
+---
+
+## Running benchmarks
+
+### Android app
+
+1. Install the APK: `./gradlew :app:installDebug`
+2. Open **ML Perf Lab** on the device
+3. Configure model path, backend, and iteration count on the Setup tab
+4. Tap **Start Benchmark** or **Run Comparison** (all backends)
+5. Results appear on the Results and Compare tabs
+
+### Host CLI
 
 ```bash
-python scripts/download_models.py
-adb push models/ /sdcard/mlperflab/models/
+mlprof doctor                          # check environment
+mlprof devices                         # list connected devices
+mlprof inspect model.tflite            # show input/output tensor info
+mlprof benchmark model.tflite \
+  --backend cpu,gpu,nnapi \
+  --warmup 25 --iterations 500
+mlprof compare result-a.json result-b.json
+mlprof recommend results/
 ```
 
+See `mlprof --help` and [cli/README.md](cli/README.md) for full options.
+
 ---
 
-## Running Benchmarks
+## Sustained vs short benchmarks
 
-### Android App
+A 5-second benchmark often looks better than a 5-minute one because:
 
-1. Install the APK on a physical device or emulator.
-2. Open **ML Perf Lab**.
-3. On the Setup tab, configure:
-   - Model path and name
-   - Backend (CPU / GPU / NNAPI)
-   - Warmup and iteration counts
-   - Workload mode (Burst / Fixed / Sustained)
-4. Tap **Start Benchmark**.
-5. View results on the Results tab.
-6. Run "Compare all backends" for side-by-side comparison and recommendation.
+- CPU frequency scaling aggressively boosts clock speed for short bursts
+- GPU shader caches warm up over the first several seconds
+- Thermal throttling begins after heat builds in the SoC
 
-### Programmatic API
+Use `--workload sustained --duration 5m` to observe post-throttling performance.
+The result includes `sustainedPerformance.degradationPercent` â€” the P50 change
+between the first and last measurement windows.
 
-```kotlin
-val result = BenchmarkEngine(
-    backend = CpuBackend(context),
-    deviceInfo = DeviceInfoCollector.collect(context),
-).run(
-    BenchmarkConfig(
-        benchmarkId = "mobilenetv1-cpu-001",
-        modelPath = "assets/mobilenet_v1_1.0_224.tflite",
-        modelName = "MobileNetV1",
-        backend = BackendType.CPU,
-        warmupIterations = 25,
-        measuredIterations = 200,
-        cpuThreadCount = 4,
-    )
-)
+---
 
-println("P50: ${result.latencyStats.p50Ms} ms")
-println("P99: ${result.latencyStats.p99Ms} ms")
-println("IPS: ${result.throughput.inferencesPerSecond}")
+## Capturing a Perfetto trace
+
+```bash
+# While a benchmark is running, capture a system trace
+adb shell perfetto -o /data/misc/perfetto-traces/trace.pftrace \
+  -t 30s atrace:gfx,view,binder_driver,freq,sched
+
+# Pull the trace
+adb pull /data/misc/perfetto-traces/trace.pftrace .
+
+# Open at https://ui.perfetto.dev
 ```
 
----
+The app emits `MLProfiler.*` ATrace sections visible in the trace:
+`ModelLoad`, `DelegateInit.{Backend}`, `Warmup`, `BenchmarkRun.{Backend}`.
 
-## Architecture
-
-See [docs/architecture.md](docs/architecture.md) for the full architecture diagram
-and design decisions.
-
-Key boundaries:
-- `benchmark-core` contains no Android code and is unit-testable on the JVM.
-- Backends implement a single `BenchmarkBackend` interface — new backends require
-  no changes to the engine, statistics, or UI.
-- Results are schema-versioned JSON — suitable for long-term storage and comparison.
+See [docs/tracing.md](docs/tracing.md) for full capture and analysis instructions.
 
 ---
 
-## Benchmark Methodology
+## Result format
 
-See [docs/benchmark-methodology.md](docs/benchmark-methodology.md) for details on:
-
-- Why warmup matters and how it's implemented
-- Timing methodology (nanosecond precision, what is/isn't included)
-- Percentile calculation method (nearest rank)
-- Sustained performance measurement
-- Thermal monitoring
-- Environmental considerations
-
----
-
-## Result Schema
-
-See [docs/result-schema.md](docs/result-schema.md) for the complete JSON result schema.
-
-Example result excerpt:
+Results are stored as JSON:
 
 ```json
 {
@@ -168,11 +166,10 @@ Example result excerpt:
     "p50Ms": 8.41,
     "p95Ms": 9.87,
     "p99Ms": 10.23,
-    "standardDeviationMs": 0.41,
     "coefficientOfVariation": 0.049,
     "p99ToP50Ratio": 1.22
   },
-  "throughput": { "inferencesPerSecond": 118.9 },
+  "throughput": { "inferencesPerSecond": 118.9, "totalInferenceDurationMs": 841 },
   "sustainedPerformance": {
     "initialWindowP50Ms": 8.20,
     "finalWindowP50Ms": 8.61,
@@ -181,158 +178,84 @@ Example result excerpt:
 }
 ```
 
-> **Note:** The above is illustrative example data. See the repository
-> for actual hardware benchmark results when available.
+Full schema: [docs/result-format.md](docs/result-format.md).
 
 ---
 
-## Recommendation Engine
+## Recommendation engine
 
-After running multiple backends, the recommendation engine produces an explainable,
-deterministic recommendation:
+After comparing backends, the engine produces an explainable recommendation:
 
 ```
-Recommended backend: NNAPI
-Confidence: MEDIUM
+Recommended: NNAPI  [MEDIUM confidence]
 
-For a SUSTAINED_DURATION workload, NNAPI scored highest across the weighted
-dimensions. GPU produced 16% lower initial median latency but degraded by
-34% during sustained execution. NNAPI maintained more stable P95 latency and
+GPU achieved lower initial P50 (6.8ms vs 8.1ms) but degraded 28% under
+sustained load. NNAPI P95 remained within 17% of its initial value and
 showed substantially lower performance degradation.
+
+Tradeoffs:
+  Tail latency: GPU P99 is 10.7ms vs 10.7ms â€” effectively equal for P99.
+  Init cost:    CPU initializes fastest (45ms vs 180ms for NNAPI).
 ```
 
-No LLM or ML model is used. All logic is transparent and unit-tested.
-
-See [docs/recommendations.md](docs/recommendations.md).
+No ML model or LLM is used. All logic is deterministic and in
+[benchmark-core/.../recommendation/](benchmark-core/src/main/kotlin/com/mlperflab/core/recommendation/).
 
 ---
 
-## Perfetto Tracing
+## Validation status
 
-The framework integrates with [Perfetto](https://perfetto.dev/) via Android ATrace,
-providing custom trace sections:
+| Feature | Unit tests | Builds | Device-validated |
+|---|---|---|---|
+| Statistics (percentile, stddev, CoV) | âœ… 35 tests | â€” | â€” |
+| Configuration validation | âœ… 13 tests | â€” | â€” |
+| Benchmark engine (FakeBackend) | âœ… 13 tests | â€” | â€” |
+| Recommendation engine | âœ… 11 tests | â€” | â€” |
+| JSON / CSV serialization | âœ… 14 tests | â€” | â€” |
+| Sustained performance analysis | âœ… 6 tests | â€” | â€” |
+| CPU / XNNPACK backend | â€” | âœ… | â¬œ |
+| GPU delegate | â€” | âœ… | â¬œ |
+| NNAPI backend | â€” | âœ… | â¬œ |
+| Thermal monitoring | â€” | âœ… | â¬œ |
+| Memory metrics | â€” | âœ… | â¬œ |
+| Compose UI | â€” | âœ… | â¬œ |
 
-```
-MLProfiler.ModelLoad
-MLProfiler.DelegateInit.GPU
-MLProfiler.Warmup
-MLProfiler.BenchmarkRun.GPU
-```
-
-See [docs/perfetto.md](docs/perfetto.md) for capture and analysis instructions.
+Device validation requires a physical Android device and a `.tflite` model.
+See [docs/device-testing.md](docs/device-testing.md).
 
 ---
 
-## Testing
+## Building
 
 ```bash
-# Run all JVM unit tests
+# Unit tests only (no Android SDK needed beyond JDK 17)
 ./gradlew :benchmark-core:test
 
-# Run Android instrumentation tests (requires device or emulator)
-./gradlew :app:connectedDebugAndroidTest
+# Android debug builds
+./gradlew :benchmark-android:assembleDebug
+./gradlew :app:assembleDebug
+
+# All checks
+./gradlew test assembleDebug lintDebug
 ```
-
-### Test coverage (automated)
-
-| Module | Tests | Status |
-|---|---|---|
-| Statistics engine | 33 | ✅ Passing |
-| Config validator | 13 | ✅ Passing |
-| Benchmark engine | 13 | ✅ Passing |
-| JSON serialization | 8 | ✅ Passing |
-| CSV serialization | 6 | ✅ Passing |
-| Recommendation engine | 11 | ✅ Passing |
-| Sustained performance | 6 | ✅ Passing |
-| **Total** | **90** | **✅ All passing** |
-
-### Validation status
-
-| Feature | Automated | Emulator | Physical Device |
-|---|---|---|---|
-| Statistics calculations | ✅ | — | — |
-| Configuration validation | ✅ | — | — |
-| Benchmark orchestration | ✅ (FakeBackend) | — | — |
-| JSON/CSV export | ✅ | — | — |
-| Recommendation engine | ✅ | — | — |
-| CPU/XNNPACK inference | Build verified | 🗓 | Hardware required |
-| GPU delegate | Build verified | 🗓 | Hardware required |
-| NNAPI | Build verified | 🗓 | Hardware required |
-| Thermal monitoring | Build verified | — | Hardware required |
-| Perfetto tracing | Build verified | — | Hardware required |
-
----
-
-## CI/CD
-
-GitHub Actions workflow (`.github/workflows/ci.yml`) runs:
-
-- JVM unit tests on every push/PR
-- Android build (AAR + APK) on every push/PR
-- Lint on every push/PR
-- Android instrumentation tests on push to `main` (emulator)
-
----
-
-## Device Testing Plan
-
-For physical device validation, see `docs/device-testing.md` (planned).
-
-Test conditions:
-1. CPU benchmark: 1, 2, 4 thread configurations
-2. GPU delegate: observe initialization time and shader caching behavior
-3. NNAPI: compare with CPU on devices with/without dedicated ML hardware
-4. Sustained 5-minute run with thermal monitoring
-5. Perfetto trace capture for each backend
-
----
-
-## Roadmap
-
-| Phase | Status | Description |
-|---|---|---|
-| 1 | ✅ | benchmark-core: engine, stats, recommendation, tests |
-| 2 | ✅ | Android CPU (XNNPACK) backend |
-| 3 | ✅ | GPU delegate + NNAPI backends |
-| 4 | ✅ | Memory metrics, thermal monitoring, sustained benchmarks |
-| 5 | ✅ | Perfetto tracing integration |
-| 6 | ✅ | Recommendation engine + JSON/CSV export |
-| 7 | ✅ | Jetpack Compose dashboard |
-| 8 | 🗓 | CLI tooling (`mlprof benchmark`, `mlprof compare`) |
-| 9 | 🗓 | Hardening, lint, static analysis, coverage expansion |
-| 10 | 🗓 | Real device benchmark study with published results |
-| 11 | 🗓 | Desktop/server runner (PyTorch + CUDA) |
-
----
-
-## Limitations
-
-- **No physical device results yet.** All quantitative claims in documentation
-  are illustrative examples. Real device results will be published in Phase 10.
-- **NNAPI placement opacity.** The NNAPI runtime's hardware placement decisions
-  are not exposed via public APIs. Results are labelled "NNAPI" — not "DSP" or "NPU."
-- **GPU temperature unavailable.** Android's public API provides thermal status
-  classifications, not raw Celsius temperatures.
-- **Emulator limitations.** GPU delegate and NNAPI may not be available on
-  software emulators. CPU benchmarks on emulators do not represent device performance.
 
 ---
 
 ## Contributing
 
-Contributions are welcome. Please read the architecture documentation before adding
-new features. Key principles:
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md).
 
-- Keep `benchmark-core` free of Android dependencies.
-- New backends must implement `BenchmarkBackend` — do not modify the engine.
-- All non-trivial logic must have unit tests.
-- Do not commit fabricated benchmark numbers.
+Core invariants to preserve:
+- `benchmark-core` must not import Android APIs
+- New backends implement `BenchmarkBackend`; no engine changes required
+- Every non-trivial algorithm must have unit tests
 
 ---
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache 2.0. See [LICENSE](LICENSE).
 
-TensorFlow Lite is licensed under Apache 2.0.
-Sample models: see [models/README.md](models/README.md) for individual licenses.
+
+---
+

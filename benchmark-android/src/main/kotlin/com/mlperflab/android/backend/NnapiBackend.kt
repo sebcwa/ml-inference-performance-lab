@@ -10,23 +10,14 @@ import org.tensorflow.lite.nnapi.NnApiDelegate
 /**
  * NNAPI backend.
  *
- * Android's Neural Networks API (NNAPI) provides a hardware abstraction layer
- * for ML acceleration. On supported devices, NNAPI routes computation to
- * dedicated neural processing hardware (NPU/DSP) or GPU depending on the
- * runtime's placement decisions.
+ * NNAPI routes computation to available ML hardware (NPU, DSP, GPU, or CPU)
+ * based on the driver's placement decisions. The public API does not expose
+ * which accelerator is actually used, so results are always labelled "NNAPI".
+ * Do not interpret this as NPU or Hexagon DSP execution without independent
+ * evidence.
  *
- * Important accuracy notes:
- * - NNAPI does NOT guarantee DSP/NPU execution. The NNAPI runtime decides
- *   operator placement based on hardware availability and model compatibility.
- * - Results are always labelled "NNAPI" — we do NOT claim Hexagon DSP or
- *   NPU execution because the public API does not expose this information.
- * - On devices without dedicated ML hardware, NNAPI falls back to GPU or CPU.
- *
- * NNAPI is available from Android API 27 (our minimum) but practical
- * acceleration typically requires API 29+ with proper driver support.
- *
- * The [NnApiDelegate.Options.EXECUTION_PREFERENCE_SUSTAINED_SPEED] preference
- * is used by default to reduce latency variance in sustained benchmarks.
+ * EXECUTION_PREFERENCE_SUSTAINED_SPEED is used to reduce latency variance
+ * during multi-second benchmarks, at the cost of increased power draw.
  */
 class NnapiBackend(context: Context) : TFLiteBackend(context) {
 
@@ -34,30 +25,22 @@ class NnapiBackend(context: Context) : TFLiteBackend(context) {
 
     private var nnapiDelegate: NnApiDelegate? = null
 
-    override fun isSupported(): Boolean {
-        // NNAPI is available from API 27 but may not accelerate all models.
-        // We report it as available and let delegate initialization surface errors.
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
-    }
+    // NNAPI is present from API 27 but meaningful hardware acceleration typically
+    // requires API 29+ and a device with an appropriate driver.
+    override fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
 
     override suspend fun buildOptions(config: BenchmarkConfig): Interpreter.Options? {
         if (!isSupported()) return null
 
         val nnapiOptions = NnApiDelegate.Options().apply {
-            // SUSTAINED_SPEED reduces variance at the cost of power; appropriate for benchmarks.
             executionPreference = NnApiDelegate.Options.EXECUTION_PREFERENCE_SUSTAINED_SPEED
-            // Allow model caching to reduce re-compilation between runs.
             allowFp16 = true
         }
 
         return try {
             nnapiDelegate = NnApiDelegate(nnapiOptions)
-            Interpreter.Options().apply {
-                addDelegate(nnapiDelegate!!)
-                // Do not set numThreads; NNAPI manages its own threading.
-            }
+            Interpreter.Options().apply { addDelegate(nnapiDelegate!!) }
         } catch (e: Exception) {
-            // NNAPI initialization can fail if hardware is not ready or driver is buggy.
             throw RuntimeException("NNAPI delegate initialization failed: ${e.message}", e)
         }
     }

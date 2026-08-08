@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlprof"
+version = "0.1.0"
+description = "Host-side CLI for ML Inference Performance Lab"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = [
+    "click>=8.1",
+    "rich>=13.0",
+]
+
+[project.scripts]
+mlprof = "mlprof.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

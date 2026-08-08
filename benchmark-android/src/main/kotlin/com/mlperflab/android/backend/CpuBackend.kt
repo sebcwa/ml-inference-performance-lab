@@ -6,16 +6,11 @@ import com.mlperflab.core.model.BenchmarkConfig
 import org.tensorflow.lite.Interpreter
 
 /**
- * CPU backend using TFLite's XNNPACK delegate.
+ * CPU backend using TFLite with XNNPACK.
  *
- * XNNPACK is the default high-performance CPU path in TFLite 2.x and provides
- * significant speedups for floating-point and quantized models on ARM CPUs.
- * It is enabled explicitly here to ensure consistent behavior regardless of
- * TFLite version defaults.
- *
- * Thread count is configured via [BenchmarkConfig.cpuThreadCount]. Comparing
- * results across thread counts (1, 2, 4) reveals CPU scaling behavior and
- * the point of diminishing returns on each device.
+ * XNNPACK is set explicitly so behaviour is consistent across TFLite versions
+ * regardless of whether the runtime enables it by default.
+ * Compare results across thread counts (1, 2, 4) to observe scaling behaviour.
  */
 class CpuBackend(context: Context) : TFLiteBackend(context) {
 
@@ -24,8 +19,7 @@ class CpuBackend(context: Context) : TFLiteBackend(context) {
     override suspend fun buildOptions(config: BenchmarkConfig): Interpreter.Options {
         return Interpreter.Options().apply {
             numThreads = config.cpuThreadCount.coerceIn(1, 16)
-            // XNNPACK is the default high-performance path; enabling it explicitly
-            // ensures reproducible behavior across TFLite minor versions.
+            // Explicit even though it's the default; ensures reproducibility across versions.
             useXNNPACK = true
         }
     }

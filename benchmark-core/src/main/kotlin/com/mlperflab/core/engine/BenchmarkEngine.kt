@@ -23,22 +23,13 @@ sealed class BenchmarkProgress {
 }
 
 /**
- * Core benchmark orchestrator.
+ * Orchestrates a single benchmark run against a [BenchmarkBackend].
  *
- * Responsibilities:
- *  - Validate configuration before execution.
- *  - Initialize the backend and measure startup cost.
- *  - Execute warmup iterations (not recorded in stats).
- *  - Execute measured iterations with nanosecond timing.
- *  - Calculate statistics and build a [BenchmarkResult].
- *  - Honour coroutine cancellation between iterations.
+ * Separates warmup from measurement, times each inference with nanosecond
+ * precision, and is coroutine-cancellation-aware between iterations.
+ * Contains no Android-specific code; unit-testable with [FakeBackend].
  *
- * This class contains no Android-specific code and can be unit tested on the JVM.
- *
- * @param backend         Execution backend to use.
- * @param deviceInfo      Device metadata (provided by the calling layer).
- * @param onProgress      Optional callback for real-time progress updates.
- * @param clock           Injectable clock for testability.
+ * @param clock injectable for deterministic tests; defaults to System time
  */
 class BenchmarkEngine(
     private val backend: BenchmarkBackend,
@@ -88,7 +79,6 @@ class BenchmarkEngine(
 
         onProgress(BenchmarkProgress.Started(config))
 
-        // --- Initialization ---
         val initResult = backend.initialize(config)
         if (!initResult.success) {
             return failResult(
@@ -112,7 +102,8 @@ class BenchmarkEngine(
     ): BenchmarkResult {
         val input = backend.prepareInput(config)
 
-        // --- Warmup ---
+        // Keep warmup samples out of the measured distribution.
+        // Delegate compilation and cache population can heavily skew early iterations.
         val warmupStart = clock.currentTimeMs()
         for (i in 0 until config.warmupIterations) {
             currentCoroutineContext().ensureActive()
@@ -130,7 +121,6 @@ class BenchmarkEngine(
         val warmupDurationMs = clock.currentTimeMs() - warmupStart
         onProgress(BenchmarkProgress.WarmupComplete(warmupDurationMs))
 
-        // --- Measured iterations ---
         val latencies = mutableListOf<Double>()
         val iterStartTimesMs = mutableListOf<Long>()
         val measureStart = clock.currentTimeMs()
@@ -164,9 +154,6 @@ class BenchmarkEngine(
         }
 
         val wallClockMs = clock.currentTimeMs() - measureStart
-        // Use the sum of individual measured latencies as the denominator when wall-clock
-        // time is zero (common in coroutine test dispatchers). This keeps throughput valid.
-        val totalMeasuredMs = if (wallClockMs > 0L) wallClockMs else latencies.sum().toLong().coerceAtLeast(1L)
 
         if (latencies.isEmpty()) {
             return failResult(
@@ -178,7 +165,7 @@ class BenchmarkEngine(
         }
 
         val latencyStats = StatisticsEngine.computeLatencyStats(latencies)
-        val throughput = StatisticsEngine.computeThroughput(latencies.size, totalMeasuredMs)
+        val throughput = StatisticsEngine.computeThroughput(latencies, wallClockMs)
 
         val sustainedPerformance = if (latencies.size >= 4) {
             SustainedPerformanceAnalyzer.analyze(

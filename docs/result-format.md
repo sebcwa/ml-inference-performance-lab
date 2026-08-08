@@ -1,9 +1,10 @@
-# Result Schema Reference
+# Result Format
 
 Schema version: **1**
 
-All benchmark results are persisted as JSON and validated against this schema.
-The `schemaVersion` field enables safe schema evolution.
+Results are stored as UTF-8 JSON. The `schemaVersion` field is incremented when
+a field is removed or its semantics change. Adding optional fields does not
+require a version bump.
 
 ---
 
@@ -103,11 +104,16 @@ in collection order.
 
 ## throughput
 
+`inferencesPerSecond` is computed from `totalInferenceDurationMs` (sum of per-inference
+`System.nanoTime()` measurements), not from wall-clock elapsed. This measures inference
+kernel throughput excluding inter-iteration overhead.
+
 ```json
 {
   "inferencesPerSecond": 111.9,
   "measuredIterations": 200,
-  "totalMeasuredDurationMs": 1787
+  "totalInferenceDurationMs": 1787,
+  "wallClockDurationMs": 1802
 }
 ```
 

@@ -11,23 +11,12 @@ import org.tensorflow.lite.gpu.GpuDelegate
 /**
  * GPU backend using the TFLite GPU delegate.
  *
- * The GPU delegate offloads computation to the device's OpenCL/OpenGL ES GPU
- * subsystem. This provides significant speedups for floating-point models on
- * mobile GPUs but may not support all model operations.
+ * Unsupported ops fall back to CPU within the delegate automatically.
+ * Benchmark results reflect delegate-controlled mixed CPU+GPU execution and
+ * are labelled "GPU Delegate", not "GPU", to be accurate.
  *
- * Unsupported operations fall back to CPU automatically within the delegate.
- * This means GPU benchmarks may include mixed CPU+GPU execution; this is the
- * expected behavior of the TFLite GPU delegate and is clearly labelled in results.
- *
- * Initialization time for the GPU delegate includes shader compilation which
- * can be significant (100-500ms on first run). Subsequent runs use compiled
- * shader caches. This first-run cost is captured in [delegateInitMs].
- *
- * Notes:
- * - GPU delegate requires a real GPU; emulators may not support it.
- * - FP16 precision mode is enabled by default for performance.
- * - Results are labelled "GPU Delegate" not "GPU" to accurately describe
- *   the execution model: the TFLite runtime controls operator placement.
+ * First-run shader compilation adds significant latency (measured as delegateInitMs).
+ * Subsequent runs on the same device benefit from the shader cache.
  */
 class GpuBackend(context: Context) : TFLiteBackend(context) {
 
@@ -36,17 +25,13 @@ class GpuBackend(context: Context) : TFLiteBackend(context) {
     private var gpuDelegate: GpuDelegate? = null
     private val compatibilityList = CompatibilityList()
 
-    override fun isSupported(): Boolean {
-        // GPU delegate requires OpenCL or OpenGL ES 3.1+
-        return compatibilityList.isDelegateSupportedOnThisDevice
-    }
+    override fun isSupported(): Boolean = compatibilityList.isDelegateSupportedOnThisDevice
 
     override suspend fun buildOptions(config: BenchmarkConfig): Interpreter.Options? {
         if (!isSupported()) return null
 
-        // Use the default GpuDelegate constructor. Custom GpuDelegate.Options extends
-        // GpuDelegateFactory.Options (from the gpu-delegate-plugin artifact), so we avoid
-        // that dependency chain and rely on sensible TFLite runtime defaults.
+        // GpuDelegate.Options extends GpuDelegateFactory.Options from a separate artifact.
+        // Use the no-arg constructor to avoid that dependency chain.
         gpuDelegate = GpuDelegate()
 
         return Interpreter.Options().apply {

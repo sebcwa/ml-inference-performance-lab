@@ -5,24 +5,19 @@ import com.mlperflab.core.model.BenchmarkResult
 import com.mlperflab.core.model.WorkloadMode
 
 /**
- * Deterministic, explainable recommendation engine.
+ * Produces a deterministic, explainable backend recommendation.
  *
- * Given a list of benchmark results (one per backend), produces a [Recommendation]
- * explaining which backend is best for the workload and why.
- *
- * The engine never invents certainty. If results are tied, it reports that clearly.
- * If data is insufficient (< 2 backends), it reports INSUFFICIENT_DATA.
- *
- * All logic is deterministic and unit-testable using [FakeBackend]-driven results.
+ * Requires at least two successful results from the same model on the same device.
+ * Reports INSUFFICIENT_DATA or TIE rather than manufacturing false confidence.
+ * All scoring logic is in [ScoringEngine] and is unit-testable independently.
  */
 class RecommendationEngine(
     private val scoringEngine: ScoringEngine = ScoringEngine,
 ) {
 
     /**
-     * @param results   One [BenchmarkResult] per backend. Must all use the same model
-     *                  and be run on the same device for results to be comparable.
-     * @param workloadMode  The intended deployment workload type.
+     * @param results one result per backend, same model and device
+     * @param workloadMode influences scoring weights; see [ScoringWeights.forWorkloadMode]
      */
     fun recommend(
         results: List<BenchmarkResult>,
