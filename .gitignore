@@ -1,0 +1,54 @@
+# ML Inference Performance Lab — .gitignore
+
+# Gradle
+.gradle/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android
+local.properties
+*.apk
+*.aab
+*.ap_
+
+# Android Studio
+.idea/
+*.iml
+*.iws
+*.ipr
+captures/
+.externalNativeBuild/
+.cxx/
+*.DS_Store
+
+# Kotlin
+*.class
+
+# Output / benchmark results
+benchmark-results/
+traces/
+*.perfetto-trace
+*.json.result
+
+# Models (large binary files — see models/README.md for download instructions)
+models/*.tflite
+models/*.pb
+models/*.ort
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.env
+dist/
+*.egg-info/
+
+# Logs
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
